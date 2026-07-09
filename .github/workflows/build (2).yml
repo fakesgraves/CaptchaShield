@@ -1,0 +1,70 @@
+name: Build CaptchaShield
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Unpack source archive (if present)
+        id: unpack
+        shell: bash
+        run: |
+          set -e
+          # If the repo stores the project as a zip (e.g. CaptchaShield-3.4.0-src.zip)
+          # instead of raw source files, extract it here.
+          ZIP_FILE=$(find . -maxdepth 2 -iname "*-src.zip" -print -quit)
+
+          if [ -n "$ZIP_FILE" ]; then
+            echo "Найден архив с исходниками: $ZIP_FILE - распаковываю..."
+            unzip -q -o "$ZIP_FILE" -d extracted-src
+            POM_DIR=$(find extracted-src -maxdepth 3 -iname "pom.xml" -printf '%h\n' -quit)
+          else
+            echo "Архив *-src.zip не найден, использую исходники репозитория как есть."
+            POM_DIR=$(find . -maxdepth 2 -iname "pom.xml" -printf '%h\n' -quit)
+          fi
+
+          if [ -z "$POM_DIR" ]; then
+            echo "::error::pom.xml не найден ни в архиве, ни в репозитории"
+            exit 1
+          fi
+
+          echo "Использую директорию сборки: $POM_DIR"
+          echo "pom_dir=$POM_DIR" >> "$GITHUB_OUTPUT"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: ${{ steps.unpack.outputs.pom_dir }}/pom.xml
+
+      - name: Build with Maven
+        working-directory: ${{ steps.unpack.outputs.pom_dir }}
+        run: mvn -B clean package --file pom.xml
+
+      - name: Upload plugin jar artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CaptchaShield
+          path: '**/target/CaptchaShield-*.jar'
+          if-no-files-found: error
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: '**/target/CaptchaShield-*.jar'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
